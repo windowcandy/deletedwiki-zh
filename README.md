@@ -75,3 +75,5 @@
 - 脚本代码以 MIT 许可发布，见 [LICENSE](LICENSE)；acorn 使用 MIT 许可。
 
 欢迎提交错译/漏译与版本适配 Issue。
+**下载补丁：[Latest Release](https://github.com/windowcandy/deletedwiki-zh/releases/latest)**
+
