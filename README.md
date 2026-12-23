@@ -1,6 +1,6 @@
 # Deleted Wiki: Clean Up the Lost Files — 简体中文补丁
 
-非官方玩家汉化补丁，适用于 Steam 版 **Deleted Wiki: Clean Up the Lost Files**（应用 ID `5204830`）。Windows 版 **1.0.24** 已实测；macOS 版（1.0.24，Intel / Apple Silicon）为通用适配版，已在 Windows 上模拟验证流程，但尚未在真实 Mac 设备上实测，欢迎反馈。
+非官方玩家汉化补丁，适用于 Steam 版 **Deleted Wiki: Clean Up the Lost Files**（应用 ID `5204830`）。Windows 版 **1.0.24** 已实测（v1.0.24-zh.3 修复了直接双击 `.bat` 时的闪退问题）；macOS 版（1.0.24，Intel / Apple Silicon）为通用适配版，已在 Windows 上模拟验证流程，但尚未在真实 Mac 设备上实测，欢迎反馈。
 
 **下载补丁：[Latest Release](https://github.com/windowcandy/deletedwiki-zh/releases/latest)**
 
@@ -38,7 +38,12 @@
 
 1. 先关闭游戏，确认 Steam 中安装的是 **1.0.24** 版，系统为 macOS 11 或更新。
 2. 解压本仓库，双击 **`安装汉化.command`**。
-   - 若提示“无法打开，因为无法验证开发者”：右键 `安装汉化.command` → **打开**；或在终端中执行 `chmod +x 安装汉化.command 还原原版.command` 后重试。
+   - 若提示“无法打开，因为无法验证开发者”或“Apple 无法验证”：点“完成”，**不要点“移到废纸篓”**；可在终端进入解压后的文件夹执行：
+     ```bash
+     xattr -dr com.apple.quarantine .
+     bash "安装汉化.command"
+     ```
+     也可以在“系统设置 → 隐私与安全性”里点“仍要打开”。
    - 会自动查找 `/Applications/Deleted Wiki.app`、Steam 库和 Spotlight；找不到时，把 `Deleted Wiki.app` 拖到 `安装汉化.command` 上，或在终端运行：
      ```bash
      bash 安装汉化.command "/Applications/Deleted Wiki.app"
@@ -59,8 +64,9 @@ Windows 安装器会严格校验原版哈希，版本不符会拒绝修改，避
 
 Windows 不需要另装 Node.js / Python：安装器使用游戏自带的 Electron 运行时（`ELECTRON_RUN_AS_NODE=1`）执行纯 JavaScript 补丁脚本。macOS 优先使用系统 Node.js，没有时尝试游戏自带 Electron 运行时。
 
-### 已验证范围（v1.0.24-zh.2）
+### 已验证范围（v1.0.24-zh.3）
 
+- **Windows 批处理修复（zh.3）**：修复直接双击 `安装汉化.bat` / `还原原版.bat`（无参数、`GAME_DIR` 未定义）时，`cmd.exe` 对空变量做子串截取报 `The syntax of the command is incorrect.` 并窗口一闪而过的问题；已用最小脚本复现故障并验证修复后的跳过逻辑。
 - **Windows 1.0.24**：已用游戏自带 Electron 运行时验证安装、重复安装（提示已安装）、还原、再次安装；补丁后的 `app.asar` SHA-256 为下方兼容性表所列值，安装器会严格校验原版哈希。
 - **macOS 流程**：在 Windows 上用伪造的 `Deleted Wiki.app`（`Info.plist` + `Contents/Resources/app.asar`）和签名测试桩模拟验证：自动定位 `.app`、按内容定位 `dist/assets/index-*.js`、打包、幂等检查、`--dry-run`、还原、备份元数据均通过；还验证了系统临时目录不可用时自动改用游戏目录/用户目录作为工作目录。
 - **尚未验证**：真实 macOS 11+（Intel / Apple Silicon）上的 Gatekeeper、`codesign` 重新签名、从 Steam 启动，以及真实 Mac 版 `app.asar` 的具体结构。如首次安装遇到问题，请先备份 `Deleted Wiki.app` 再反馈。
@@ -89,11 +95,11 @@ Windows 不需要另装 Node.js / Python：安装器使用游戏自带的 Electr
 ## 常见问题
 
 - **安装后还是英文**：确认游戏已完全退出后重新从 Steam 启动；如果 Steam 验证过文件完整性或游戏更新过，需要重新运行 `安装汉化.bat`。
-- **安装脚本找不到游戏**：把包含 `Deleted Wiki.exe` 的游戏文件夹拖到 `安装汉化.bat` 图标上，或在提示时粘贴完整路径。
+- **Windows 双击 bat 窗口一闪而过 / 报 The syntax of the command is incorrect.**：请使用 v1.0.24-zh.3 或更新版本；该问题已在 zh.3 修复。若仍找不到游戏，把包含 `Deleted Wiki.exe` 的游戏文件夹拖到 `安装汉化.bat` 图标上，或在提示时粘贴完整路径。
 - **游戏更新后无法安装**：补丁按 1.0.24 原版哈希严格校验；更新后请等待适配版，或先用 `还原原版.bat` / Steam 验证完整性恢复。
 - **画面整体变黄或只剩底色**：这是 Electron 渲染进程崩溃时的窗口底色，测试中原版游戏在部分显卡/启动条件下也可能触发，与汉化补丁无必然关系。可在 Steam 启动选项加入 `--disable-gpu` 后重试；如果仍出现，请附上系统、显卡与 `%APPDATA%\Deleted Wiki\logs\diagnostics.log` 反馈。
 - **存档会受影响吗**：不会。补丁只替换 `app.asar` 中的界面文本，不改动存档格式或存档位置。
-- **macOS 提示无法打开或未签名**：右键 `安装汉化.command` → 打开，或在终端 `chmod +x` 后运行；安装器会自动做 ad-hoc 重新签名，签名失败时会自动回滚原版。
+- **macOS 提示无法打开或未签名**：点“完成”（不要点“移到废纸篓”），在终端进入补丁文件夹执行 `xattr -dr com.apple.quarantine .` 与 `bash "安装汉化.command"`；或在“系统设置 → 隐私与安全性”里点“仍要打开”。安装器会自动做 ad-hoc 重新签名，签名失败时会自动回滚原版。
 - **macOS 想先预览不写入**：在终端运行 `node patch/apply.cjs --dry-run "/Applications/Deleted Wiki.app"`（没有 Node.js 时先安装 Node.js）。
 - **macOS 安装/还原脚本找不到游戏**：把 `Deleted Wiki.app` 拖到对应的 `.command` 文件上；如果提示找不到 Node.js，请先安装 [Node.js](https://nodejs.org/) 再重试。
 - **macOS 签名后仍无法启动**：说明该 Mac 版开启了 `app.asar` 完整性校验，或重新签名被 Gatekeeper 拦截。请用 `还原原版.command` 还原，并反馈游戏版本、系统版本（Intel / Apple Silicon）、终端输出及 `app.asar.orig.json`。

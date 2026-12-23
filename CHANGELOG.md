@@ -1,5 +1,11 @@
 # 更新记录
 
+## v1.0.24-zh.3 — 2026-12-23
+
+- 修复 Windows `安装汉化.bat` / `还原原版.bat` 在未传入游戏目录（直接双击）时，对未定义的 `GAME_DIR` 做子串截取导致 `cmd.exe` 报 `The syntax of the command is incorrect.`、窗口一闪而过的问题（社区反馈）。
+- 同步补充 macOS 被 Gatekeeper 拦截时的终端安装方法（`xattr -dr com.apple.quarantine .` 与 `bash "安装汉化.command"`）。
+- 不涉及译文与 `patch/apply.cjs` / `patch/restore.cjs` 逻辑；已安装 zh.2 的用户无需重装。
+
 ## v1.0.24-zh.2 — 2026-12-23
 
 - 新增 **macOS 通用适配**：`安装汉化.command` / `还原原版.command`，支持 Intel 与 Apple Silicon（Universal binary）。
