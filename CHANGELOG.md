@@ -1,5 +1,14 @@
 # 更新记录
 
+## v1.0.24-zh.2 — 2026-12-23
+
+- 新增 **macOS 通用适配**：`安装汉化.command` / `还原原版.command`，支持 Intel 与 Apple Silicon（Universal binary）。
+- 新增 `patch/locate.cjs`：macOS 自动查找 `/Applications`、Steam 库与 Spotlight，支持拖入 `Deleted Wiki.app`；Windows 查找逻辑保持不变。
+- `apply.cjs` / `restore.cjs` 改为跨平台；macOS 不写死整包哈希，按内容定位 `dist/assets/index-*.js`，词条命中率低于 85% 时默认拒绝（可用 `--dry-run` 预检）。
+- macOS 安装时备份 `app.asar.orig` 与 `.json` 元数据，写入后自动 ad-hoc 重新签名；签名失败自动回滚原版。
+- Windows 流程保持原有严格哈希校验；补丁结果同为 `7f27f17772090f9e0129f5cae19cc2f9ca6237f6888ca3e7443301aed95488ab`，已安装 zh.1 的 Windows 用户无需重复安装。
+- 测试：Windows 上使用游戏自带 Electron 运行时验证安装、重复安装、还原、再次安装；macOS 版目前在 Windows 上通过伪造 `.app` 目录模拟验证（定位 `.app`、内容适配、`--dry-run`、还原、备份元数据、签名测试桩），尚未在真实 Mac 设备上测试。
+
 ## v1.0.24-zh.1 — 2026-12-22
 
 首个简体中文补丁版本，对应游戏 **1.0.24**（Steam App ID 5204830，Windows）。

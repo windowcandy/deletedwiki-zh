@@ -47,6 +47,35 @@ function extract(archive, outDir) {
   return { files, unpacked, links, packedBytes: bytes, dataStart, meta };
 }
 
+function findEntry(header, rel) {
+  const parts = rel.split('/').filter(Boolean);
+  let cur = header;
+  for (const part of parts) {
+    if (!cur || !cur.files || !Object.prototype.hasOwnProperty.call(cur.files, part)) return null;
+    cur = cur.files[part];
+  }
+  return cur && !cur.files ? cur : null;
+}
+
+function readFile(archive, rel) {
+  const { header, dataStart } = readHeader(archive);
+  const entry = findEntry(header, rel);
+  if (!entry) return null;
+  if (entry.link) return Buffer.from(entry.link, 'utf8');
+  if (entry.unpacked) {
+    const p = path.join(archive + '.unpacked', ...rel.split('/'));
+    return fs.readFileSync(p);
+  }
+  const fd = fs.openSync(archive, 'r');
+  try {
+    const buf = Buffer.alloc(entry.size);
+    fs.readSync(fd, buf, 0, entry.size, dataStart + Number(entry.offset));
+    return buf;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function pack(archive, srcDir, headerJsonPath) {
   const header = JSON.parse(fs.readFileSync(headerJsonPath, 'utf8'));
   const chunks = [];
@@ -81,7 +110,7 @@ function pack(archive, srcDir, headerJsonPath) {
   return { archive, entries: chunks.length, dataStart: totalHeader, dataBytes: data.length, totalBytes: out.length };
 }
 
-module.exports = { readHeader, walk, extract, pack };
+module.exports = { readHeader, walk, extract, pack, readFile };
 
 if (require.main === module) {
   const [cmd, a, b, c] = process.argv.slice(2);

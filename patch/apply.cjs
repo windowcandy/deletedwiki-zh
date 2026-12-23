@@ -1,62 +1,43 @@
 // Deleted Wiki 简体中文补丁安装器（独立运行版，通过游戏自带 Electron 的 Node 运行）
+// 支持 Windows 与 macOS；macOS 采用内容适配 + 自动重签。
 'use strict';
 process.noAsar = true;
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
 const acorn = require('./acorn.js');
 const asar = require('./asar.cjs');
-
-const ORIG_SHA = '8a87c1158f175ca729946bb47de42d3fd93f86e59e3229ed5089a4e7a3c4db3f';
-const PATCHED_SHA = '7f27f17772090f9e0129f5cae19cc2f9ca6237f6888ca3e7443301aed95488ab';
-const GAME_FOLDER = 'Deleted Wiki Clean Up the Lost Files';
-const REL_BUNDLE = ['dist', 'assets', 'index-B_C8AeyK.js'];
+const locate = require('./locate.cjs');
 const dict = JSON.parse(fs.readFileSync(path.join(__dirname, 'dict.json'), 'utf8'));
+
+const ARGS = process.argv.slice(2);
+const POSITIONAL = ARGS.filter((a) => !a.startsWith('--'));
+const FORCE = ARGS.includes('--force');
+const DRY_RUN = ARGS.includes('--dry-run') || ARGS.includes('--check');
+const PATCH_ID = 'v1.0.24-zh.2';
 
 function sha256(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
-function findGameDir() {
-  const candidates = [];
-  if (process.argv[2]) candidates.push(process.argv[2]);
-  if (process.env.GAME_DIR) candidates.push(process.env.GAME_DIR);
-  // Steam registry
-  const regQueries = [
-    ['HKCU\\Software\\Valve\\Steam', 'SteamPath'],
-    ['HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam', 'InstallPath'],
-    ['HKLM\\SOFTWARE\\Valve\\Steam', 'InstallPath'],
+function createWorkDir(asarPath) {
+  const bases = [
+    os.tmpdir(),
+    path.join(path.dirname(asarPath), '.deletedwiki-zh-tmp'),
+    path.join(os.homedir(), '.deletedwiki-zh-tmp'),
   ];
-  for (const [key, val] of regQueries) {
+  let lastErr = null;
+  for (const base of bases) {
     try {
-      const out = execFileSync('reg', ['query', key, '/v', val], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-      const m = out.match(new RegExp(val + '\\s+REG_SZ\\s+(.+)'));
-      if (m) {
-        const steam = m[1].trim().replace(/\//g, '\\');
-        candidates.push(path.join(steam, 'steamapps', 'common', GAME_FOLDER));
-        const vdf = path.join(steam, 'steamapps', 'libraryfolders.vdf');
-        if (fs.existsSync(vdf)) {
-          const txt = fs.readFileSync(vdf, 'utf8');
-          for (const mm of txt.matchAll(/"path"\s+"([^"]+)"/g)) {
-            candidates.push(path.join(mm[1].replace(/\\\\/g, '\\'), 'steamapps', 'common', GAME_FOLDER));
-          }
-        }
-      }
-    } catch (_) { /* ignore */ }
+      fs.mkdirSync(base, { recursive: true });
+      return fs.mkdtempSync(path.join(base, 'work-'));
+    } catch (e) {
+      lastErr = e;
+    }
   }
-  for (const d of ['C', 'D', 'E', 'F', 'G', 'H']) {
-    candidates.push(`${d}:\\Steam\\steamapps\\common\\${GAME_FOLDER}`);
-    candidates.push(`${d}:\\Program Files (x86)\\Steam\\steamapps\\common\\${GAME_FOLDER}`);
-    candidates.push(`${d}:\\Program Files\\Steam\\steamapps\\common\\${GAME_FOLDER}`);
-  }
-  for (const c of candidates) {
-    try {
-      if (c && fs.existsSync(path.join(c, 'Deleted Wiki.exe')) && fs.existsSync(path.join(c, 'resources', 'app.asar'))) return path.resolve(c);
-    } catch (_) { /* ignore */ }
-  }
-  return null;
+  throw new Error('无法创建临时目录：' + (lastErr && lastErr.message ? lastErr.message : lastErr)
+    + '（可尝试设置环境变量 TEMP 指向可写目录）');
 }
 
 function isKeyPosition(node, parent) {
@@ -77,7 +58,36 @@ function escapeRaw(t) {
   return t.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${').replace(/\r/g, '\\r');
 }
 
-function translateBundle(code) {
+const MONTHS_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MENU_EN = ['File', 'Edit', 'View', 'Favorites', 'Tools', 'Theme', 'Help'];
+const DATE_LITERAL_RE = /^\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}/;
+
+function translateBundle(code, opts = {}) {
+  const strict = !!opts.strict;
+  const warnings = [];
+  const menuEn = MENU_EN;
+  const menuZh = {};
+  for (const en of menuEn) menuZh[en] = dict[en] || en;
+  const zZre = /const zZ=\[[^\]]*\](?=;)/;
+  const loopRe = /for\(const v of zZ\)\{const O=v\.toLowerCase\(\),D=Ko\("cn-menu",v,`[^`]*`\);/;
+  const canMenu = zZre.test(code) && loopRe.test(code);
+  if (!canMenu) {
+    if (strict) throw new Error('menu patch incomplete: zZ/loop not found');
+    warnings.push('未找到菜单结构，菜单标签保留英文（版本差异，不影响其他翻译）');
+  }
+
+  const S9re = /const S9=\[[^\]]*\];/;
+  const MyRe = /function My\(t\)\{[\s\S]*?\}function ote\(\)/;
+  const canDate = S9re.test(code) && MyRe.test(code);
+  if (!canDate) {
+    if (strict) throw new Error('date patch incomplete: S9/My not found');
+    warnings.push('未找到日期解析结构，跳过日期内部补丁（月份名保留英文）');
+  }
+
+  const skipLiterals = new Set();
+  if (!canMenu) for (const m of menuEn) skipLiterals.add(m);
+  if (!canDate) for (const m of [...locate.MONTHS_EN_SHORT, ...MONTHS_FULL]) skipLiterals.add(m);
+
   const ast = acorn.parse(code, { ecmaVersion: 'latest', sourceType: 'module' });
   const reps = [];
   const used = new Set();
@@ -86,7 +96,7 @@ function translateBundle(code) {
     if (!node || typeof node.type !== 'string') return;
     if (node.type === 'Literal' && typeof node.value === 'string' && !isKeyPosition(node, parent)) {
       const s = node.value;
-      if (Object.prototype.hasOwnProperty.call(dict, s)) {
+      if (!skipLiterals.has(s) && !(!canDate && DATE_LITERAL_RE.test(s)) && Object.prototype.hasOwnProperty.call(dict, s)) {
         reps.push({ start: node.start, end: node.end, text: JSON.stringify(dict[s]), kind: 'lit', s });
         used.add(s);
       }
@@ -96,7 +106,7 @@ function translateBundle(code) {
         pattern += node.quasis[i].value.cooked;
         if (i < node.expressions.length) pattern += '${}';
       }
-      if (Object.prototype.hasOwnProperty.call(dict, pattern)) {
+      if (!(!canDate && DATE_LITERAL_RE.test(pattern)) && Object.prototype.hasOwnProperty.call(dict, pattern)) {
         const parts = dict[pattern].split('${}');
         if (parts.length === node.quasis.length) {
           for (let i = 0; i < parts.length; i++) {
@@ -126,27 +136,23 @@ function translateBundle(code) {
   for (const r of reps) out = out.slice(0, r.start) + r.text + out.slice(r.end);
 
   // Keep English menu keys for dispatch, display Chinese labels.
-  const menuEn = ['File', 'Edit', 'View', 'Favorites', 'Tools', 'Theme', 'Help'];
-  const menuZh = {};
-  for (const en of menuEn) menuZh[en] = dict[en] || en;
   const menuPatched = [];
-  const zZre = /const zZ=\[[^\]]*\](?=;)/;
-  if (zZre.test(out)) { out = out.replace(zZre, 'const zZ=' + JSON.stringify(menuEn)); menuPatched.push('zZ'); }
-  const loopRe = /for\(const v of zZ\)\{const O=v\.toLowerCase\(\),D=Ko\("cn-menu",v,`[^`]*`\);/;
-  if (loopRe.test(out)) {
+  if (canMenu) {
+    out = out.replace(zZre, 'const zZ=' + JSON.stringify(menuEn));
+    menuPatched.push('zZ');
     out = out.replace(loopRe, 'for(const v of zZ){const O=v.toLowerCase(),L=' + JSON.stringify(menuZh) + '[v]||v,D=Ko("cn-menu",L,`${L} 菜单`);');
     menuPatched.push('loop');
   }
-  if (menuPatched.length !== 2) throw new Error('menu patch incomplete: ' + menuPatched.join(','));
 
   // Date internals: keep parsing compatible; display dates converted later.
   const datePatched = [];
-  const S9re = /const S9=\[[^\]]*\];/;
-  if (S9re.test(out)) { out = out.replace(S9re, 'const S9=' + JSON.stringify(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']) + ';'); datePatched.push('S9'); }
-  const newMy = String.raw`function My(t){const M=/^(\d{1,2}) ([A-Za-z]{3}|\d{1,2}月) (\d{4}), (\d{2}):(\d{2}) (AM|PM|上午|下午)$/.exec(t);if(!M)throw new Error("[finale] not a wiki stamp: "+t);const E=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];let n=/月$/.test(M[2])?parseInt(M[2],10)-1:E.indexOf(M[2]);if(n<0||n>11)throw new Error("[finale] not a wiki stamp: "+t);const i=Number(M[4])%12+((M[6]==="PM"||M[6]==="下午")?12:0);return new Date(Number(M[3]),n,Number(M[1]),i,Number(M[5])).getTime()}function ote()`;
-  const MyRe = /function My\(t\)\{[\s\S]*?\}function ote\(\)/;
-  if (MyRe.test(out)) { out = out.replace(MyRe, newMy); datePatched.push('My'); }
-  if (datePatched.length !== 2) throw new Error('date patch incomplete: ' + datePatched.join(','));
+  if (canDate) {
+    out = out.replace(S9re, 'const S9=' + JSON.stringify(locate.MONTHS_EN_SHORT) + ';');
+    datePatched.push('S9');
+    const newMy = String.raw`function My(t){const M=/^(\d{1,2}) ([A-Za-z]{3}|\d{1,2}月) (\d{4}), (\d{2}):(\d{2}) (AM|PM|上午|下午)$/.exec(t);if(!M)throw new Error("[finale] not a wiki stamp: "+t);const E=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];let n=/月$/.test(M[2])?parseInt(M[2],10)-1:E.indexOf(M[2]);if(n<0||n>11)throw new Error("[finale] not a wiki stamp: "+t);const i=Number(M[4])%12+((M[6]==="PM"||M[6]==="下午")?12:0);return new Date(Number(M[3]),n,Number(M[1]),i,Number(M[5])).getTime()}function ote()`;
+    out = out.replace(MyRe, newMy);
+    datePatched.push('My');
+  }
 
   // Pluralization: do not append English -s after Chinese nouns.
   const pluralPatched = [];
@@ -172,88 +178,214 @@ function translateBundle(code) {
   const ach2 = 'name:"// ==UserScript=="';
   if (out.includes(ach2)) { out = out.replaceAll(ach2, 'name:"// ==用户脚本=="'); polishPatched.push('achUserScript'); }
   let dateDisplayN = 0;
-  const monthZh = { Jan: '1', Feb: '2', Mar: '3', Apr: '4', May: '5', Jun: '6', Jul: '7', Aug: '8', Sep: '9', Oct: '10', Nov: '11', Dec: '12' };
-  out = out.replace(/(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})(?:, (\d{2}):(\d{2}) (AM|PM))?/g, (m, d, mon, y, hh, mm, ap) => {
-    dateDisplayN++;
-    let r = `${d} ${monthZh[mon]}月 ${y}`;
-    if (hh) { const H = Number(hh); const h12 = H % 12 === 0 ? 12 : H % 12; r += `, ${String(h12).padStart(2, '0')}:${mm} ${ap === 'AM' ? '上午' : '下午'}`; }
-    return r;
-  });
-  if (dateDisplayN) polishPatched.push('dates:' + dateDisplayN);
+  if (canDate) {
+    const monthZh = { Jan: '1', Feb: '2', Mar: '3', Apr: '4', May: '5', Jun: '6', Jul: '7', Aug: '8', Sep: '9', Oct: '10', Nov: '11', Dec: '12' };
+    out = out.replace(/(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})(?:, (\d{2}):(\d{2}) (AM|PM))?/g, (m, d, mon, y, hh, mm, ap) => {
+      dateDisplayN++;
+      let r = `${d} ${monthZh[mon]}月 ${y}`;
+      if (hh) { const H = Number(hh); const h12 = H % 12 === 0 ? 12 : H % 12; r += `, ${String(h12).padStart(2, '0')}:${mm} ${ap === 'AM' ? '上午' : '下午'}`; }
+      return r;
+    });
+    if (dateDisplayN) polishPatched.push('dates:' + dateDisplayN);
+  }
   acorn.parse(out, { ecmaVersion: 'latest', sourceType: 'module' });
-  return { out, used, reps, skippedQuasi, menuPatched, datePatched, pluralPatched, polishPatched };
+  return { out, used, reps, skippedQuasi, menuPatched, datePatched, pluralPatched, polishPatched, canMenu, canDate, warnings };
+}
+
+function patchHtml(html) {
+  let out = html;
+  const changed = [];
+  if (out.includes('<html lang="en">')) {
+    out = out.replace('<html lang="en">', '<html lang="zh-CN">');
+    changed.push('lang');
+  } else {
+    const m = out.match(/<html\b[^>]*>/i);
+    if (m && !/\blang=["']zh-CN["']/i.test(m[0])) {
+      const tag = m[0];
+      const newTag = /\blang=["'][^"']*["']/i.test(tag)
+        ? tag.replace(/\blang=["'][^"']*["']/i, 'lang="zh-CN"')
+        : tag.replace(/>$/, ' lang="zh-CN">');
+      if (newTag !== tag) { out = out.replace(tag, newTag); changed.push('lang'); }
+    }
+  }
+  if (out.includes('<title>Deleted Wiki: Clean Up the Lost Files</title>')) {
+    out = out.replace('<title>Deleted Wiki: Clean Up the Lost Files</title>', '<title>' + locate.ZH_TITLE + '</title>');
+    changed.push('title');
+  } else {
+    const m = out.match(/<title>[^<]*<\/title>/i);
+    if (m && !m[0].includes(locate.ZH_TITLE)) {
+      out = out.replace(m[0], '<title>' + locate.ZH_TITLE + '</title>');
+      changed.push('title');
+    }
+  }
+  if (out.includes('aria-label="Clique Games logo reveal. Press Escape to skip."')) {
+    out = out.replace('aria-label="Clique Games logo reveal. Press Escape to skip."', 'aria-label="Clique Games 标志展示。按 Escape 跳过。"');
+    changed.push('aria');
+  } else if (out.includes('Clique Games logo reveal. Press Escape to skip.')) {
+    out = out.replace(/Clique Games logo reveal\. Press Escape to skip\./g, 'Clique Games 标志展示。按 Escape 跳过。');
+    changed.push('aria');
+  }
+  return { html: out, changed };
+}
+
+function readHtmlFromAsar(asarPath) {
+  try {
+    const buf = asar.readFile(asarPath, 'dist/index.html');
+    return buf ? buf.toString('utf8') : '';
+  } catch (_) { return ''; }
+}
+
+function backupOriginal(asarPath, backupPath, curSha, platform, appPath, newSha, version) {
+  try {
+    if (fs.existsSync(backupPath)) {
+      const bsha = sha256(backupPath);
+      if (bsha !== curSha) fs.copyFileSync(backupPath, backupPath + '.bak');
+    }
+    if (!fs.existsSync(backupPath) || sha256(backupPath) !== curSha) {
+      fs.copyFileSync(asarPath, backupPath);
+    }
+    const meta = {
+      patch: PATCH_ID,
+      platform,
+      appPath: appPath || null,
+      appVersion: version || null,
+      originalSha256: curSha,
+      patchedSha256: newSha,
+      createdAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(backupPath + '.json', JSON.stringify(meta, null, 2) + '\n', 'utf8');
+    console.log('原版备份：' + backupPath);
+  } catch (e) {
+    throw new Error('备份原版 app.asar 失败：' + e.message + '（请确认游戏已关闭且目录可写）');
+  }
 }
 
 function main() {
-  const gameDir = findGameDir();
-  if (!gameDir) {
-    console.error('未找到游戏目录。请把游戏文件夹（包含 Deleted Wiki.exe）拖到 安装汉化.bat 上，或手动输入完整路径。');
+  const platform = process.platform;
+  const extra = [];
+  if (POSITIONAL[0]) extra.push(POSITIONAL[0]);
+  const found = locate.findGame(platform, extra);
+  if (!found) {
+    if (platform === 'darwin') {
+      console.error('未找到 Deleted Wiki.app。请把 Deleted Wiki.app 拖到 安装汉化.command 上，');
+      console.error('或在终端中运行：bash 安装汉化.command "/Applications/Deleted Wiki.app"');
+    } else {
+      console.error('未找到游戏目录。请把游戏文件夹（包含 Deleted Wiki.exe）拖到 安装汉化.bat 上，或手动输入完整路径。');
+    }
     process.exitCode = 1;
     return;
   }
-  const asarPath = path.join(gameDir, 'resources', 'app.asar');
-  const backupPath = path.join(gameDir, 'resources', 'app.asar.orig');
-  const exePath = path.join(gameDir, 'Deleted Wiki.exe');
-  console.log('游戏目录：' + gameDir);
-  if (!fs.existsSync(asarPath)) { console.error('找不到 resources/app.asar，请确认游戏目录正确。'); process.exitCode = 1; return; }
+  const { asarPath, appPath, gameDir } = found;
+  const backupPath = asarPath + '.orig';
+  const strict = platform === 'win32';
+  const version = platform === 'darwin' ? locate.appVersion(appPath) : '';
+
+  console.log('平台：' + (platform === 'darwin' ? 'macOS' : 'Windows'));
+  console.log(platform === 'darwin' ? '游戏 App：' + appPath : '游戏目录：' + gameDir);
+  if (version) console.log('游戏版本：' + version);
+  console.log('界面资源：' + asarPath);
+  if (!fs.existsSync(asarPath)) { console.error('找不到 app.asar，请确认游戏目录正确。'); process.exitCode = 1; return; }
+
   const curSha = sha256(asarPath);
-  if (curSha === PATCHED_SHA) {
+  if (strict && curSha === locate.WIN_PATCHED_SHA) {
     console.log('检测到已经安装过本汉化补丁，无需重复安装。');
     return;
   }
-  if (curSha !== ORIG_SHA) {
-    console.error('当前 app.asar 与受支持的 1.0.24 原版不一致。');
+  if (strict && curSha !== locate.WIN_ORIG_SHA) {
+    console.error('当前 app.asar 与受支持的 Windows 1.0.24 原版不一致。');
     console.error('可能游戏已更新、或已安装其他模组。请先在 Steam 中验证游戏文件完整性后再试。');
     console.log('当前 SHA-256: ' + curSha);
     process.exitCode = 2;
     return;
   }
-  try {
-    if (fs.existsSync(backupPath)) {
-      const bsha = sha256(backupPath);
-      if (bsha !== ORIG_SHA) {
-        fs.copyFileSync(backupPath, backupPath + '.bak');
-      }
+  if (!strict) {
+    const curHtml = readHtmlFromAsar(asarPath);
+    if (locate.isPatchedHtml(curHtml)) {
+      console.log('检测到当前已安装中文补丁，无需重复安装。');
+      return;
     }
-    fs.copyFileSync(asarPath, backupPath);
-    console.log('原版备份：' + backupPath);
-  } catch (e) {
-    throw new Error('备份原版 app.asar 失败：' + e.message + '（请确认游戏已关闭）');
+    if (curSha === locate.WIN_ORIG_SHA || curSha === locate.WIN_PATCHED_SHA) {
+      console.log('提示：检测到的 app.asar 哈希与 Windows 版相同。');
+    } else {
+      console.log('检测到 macOS 版；本安装器按界面内容适配，不要求特定整包哈希。');
+    }
+    try {
+      const plist = fs.readFileSync(path.join(appPath, 'Contents', 'Info.plist'), 'latin1');
+      if (plist.includes('ElectronAsarIntegrity')) {
+        console.log('提示：检测到 ElectronAsarIntegrity 字段；如启动后出现异常，请先还原并反馈。');
+      }
+    } catch (_) { /* ignore */ }
   }
-  // Extract
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deletedwiki-zh-'));
+
+  const tmpDir = createWorkDir(asarPath);
+  const tmpParent = path.dirname(tmpDir);
   const tmpAsar = tmpDir + '.zh.asar';
   try {
     console.log('正在解包游戏界面资源……');
     asar.extract(asarPath, tmpDir);
-    const relBundle = REL_BUNDLE;
-    const bundlePath = path.join(tmpDir, ...relBundle);
-    if (!fs.existsSync(bundlePath)) throw new Error('未找到界面脚本：' + relBundle.join('/'));
-    const srcCode = fs.readFileSync(bundlePath, 'utf8');
+    const bundle = locate.findMainBundle(tmpDir);
+    if (!bundle) throw new Error('未找到界面脚本 dist/assets/index-*.js');
+    console.log('界面脚本：' + bundle.rel + '（' + bundle.size + ' 字节）');
+    const srcCode = fs.readFileSync(bundle.file, 'utf8');
     console.log('正在翻译文本（约需几秒）……');
-    const res = translateBundle(srcCode);
-    fs.writeFileSync(bundlePath, res.out, 'utf8');
+    const res = translateBundle(srcCode, { strict });
+    if (res.warnings.length) for (const w of res.warnings) console.warn('[提示] ' + w);
+    const total = Object.keys(dict).length;
+    const usedCount = res.used.size;
+    console.log('词条统计：匹配 ' + usedCount + ' / ' + total + ' 条，替换 ' + res.reps.length + ' 处。');
+    if (!strict && !FORCE && usedCount < Math.floor(total * 0.85)) {
+      throw new Error('匹配到的词条过少（' + usedCount + ' / ' + total + '），可能不是受支持的游戏版本。若确认要尝试，请加 --force；也可先运行 --dry-run 查看。');
+    }
+    fs.writeFileSync(bundle.file, res.out, 'utf8');
+    if (res.skippedQuasi.length) console.warn('[提示] 有 ' + res.skippedQuasi.length + ' 条模板占位符数量不匹配，已跳过。');
     const htmlPath = path.join(tmpDir, 'dist', 'index.html');
     let html = fs.readFileSync(htmlPath, 'utf8');
-    html = html.replace('<html lang="en">', '<html lang="zh-CN">')
-      .replace('<title>Deleted Wiki: Clean Up the Lost Files</title>', '<title>被删的维基：清理失落的文件</title>')
-      .replace('aria-label="Clique Games logo reveal. Press Escape to skip."', 'aria-label="Clique Games 标志展示。按 Escape 跳过。"');
+    const hp = patchHtml(html);
+    html = hp.html;
     fs.writeFileSync(htmlPath, html, 'utf8');
+    if (hp.changed.length < 3) console.log('提示：index.html 仅修改了 ' + (hp.changed.join(', ') || '无') + '，其余项可能已不同。');
+
     console.log('正在重新打包 app.asar……');
     const packInfo = asar.pack(tmpAsar, tmpDir, tmpDir + '.header.json');
     const newSha = sha256(tmpAsar);
-    if (newSha !== PATCHED_SHA) {
-      throw new Error('补丁结果校验失败（版本或翻译数据不匹配）：' + newSha + '，期望 ' + PATCHED_SHA);
+    if (strict && newSha !== locate.WIN_PATCHED_SHA) {
+      throw new Error('补丁结果校验失败（版本或翻译数据不匹配）：' + newSha + '，期望 ' + locate.WIN_PATCHED_SHA);
     }
+    if (DRY_RUN) {
+      console.log('试运行完成：未写入游戏文件。');
+      console.log('结果 SHA-256: ' + newSha + '；打包大小 ' + packInfo.totalBytes + ' 字节。');
+      return;
+    }
+    backupOriginal(asarPath, backupPath, curSha, platform, appPath, newSha, version);
     fs.copyFileSync(tmpAsar, asarPath);
     const finalSha = sha256(asarPath);
-    if (finalSha !== PATCHED_SHA) throw new Error('写入后的 app.asar 校验失败：' + finalSha);
+    if (finalSha !== newSha) throw new Error('写入后的 app.asar 校验失败：' + finalSha);
+    if (platform === 'darwin') {
+      const signed = locate.signMacApp(appPath);
+      if (!signed.ok) {
+        console.error('[失败] 重新签名失败：' + signed.error);
+        console.error('正在还原原版 app.asar，避免游戏无法启动……');
+        try {
+          fs.copyFileSync(backupPath, asarPath);
+          const s2 = locate.signMacApp(appPath);
+          if (s2.ok) console.error('已还原原版并重新签名。请把上面的错误信息反馈给作者。');
+          else console.error('已还原原版 app.asar，但原版也需要重新签名；请在 Steam 中验证游戏文件完整性。');
+        } catch (e) { console.error('自动还原失败：' + e.message + '；请在 Steam 中验证游戏文件完整性。'); }
+        process.exitCode = 3;
+        return;
+      }
+      console.log('已重新签名 App（ad-hoc）。');
+    }
     console.log('安装成功！汉化已应用到：' + asarPath);
-    console.log('统计：翻译 ' + Object.keys(dict).length + ' 条，替换 ' + res.reps.length + ' 处；打包大小 ' + packInfo.totalBytes + ' 字节。');
-    console.log('接下来直接从 Steam 启动游戏即可。若要还原英文，请运行“还原原版.bat”。');
+    console.log('统计：翻译 ' + total + ' 条，替换 ' + res.reps.length + ' 处；打包大小 ' + packInfo.totalBytes + ' 字节。');
+    console.log('本次补丁结果 SHA-256: ' + newSha);
+    console.log(platform === 'darwin'
+      ? '接下来直接从 Steam 启动游戏即可。若要还原英文，请运行 还原原版.command。'
+      : '接下来直接从 Steam 启动游戏即可。若要还原英文，请运行 还原原版.bat。');
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
     for (const f of [tmpDir + '.header.json', tmpDir + '.meta.json', tmpAsar]) { try { fs.rmSync(f, { force: true }); } catch (_) {} }
+    if (path.basename(tmpParent) === '.deletedwiki-zh-tmp') { try { fs.rmdirSync(tmpParent); } catch (_) {} }
   }
 }
 
