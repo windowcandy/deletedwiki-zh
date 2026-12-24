@@ -17,12 +17,14 @@ if not defined GAME_DIR (
   set /p "GAME_DIR=Game folder: "
 )
 if not defined GAME_DIR goto :fail
+set "GAME_DIR=%GAME_DIR:"=%"
+if not defined GAME_DIR goto :fail
 if "%GAME_DIR:~-1%"=="\" set "GAME_DIR=%GAME_DIR:~0,-1%"
 if not defined GAME_DIR goto :fail
 if not exist "%GAME_DIR%\Deleted Wiki.exe" goto :fail
 echo.
 echo Game folder:
-echo   %GAME_DIR%
+echo   "%GAME_DIR%"
 echo Close the game before continuing.
 set "ELECTRON_RUN_AS_NODE=1"
 "%GAME_DIR%\Deleted Wiki.exe" "%HERE%patch\restore.cjs" "%GAME_DIR%"

@@ -4,6 +4,7 @@ process.noAsar = true;
 const fs = require('fs');
 const path = require('path');
 const locate = require('./locate.cjs');
+const asar = require('./asar.cjs');
 
 function main() {
   const platform = process.platform;
@@ -32,6 +33,13 @@ function main() {
   if (platform === 'win32') {
     if (curSha === locate.WIN_ORIG_SHA) {
       console.log('当前已经是原版 app.asar，无需还原。');
+      return;
+    }
+    const knownPatched = curSha === locate.WIN_PATCHED_SHA || (locate.WIN_LEGACY_PATCHED_SHAS || []).includes(curSha);
+    if (!knownPatched) {
+      console.error('当前 app.asar 不是本补丁安装后的版本（游戏可能已更新，或安装过其他修改）。');
+      console.error('为避免用旧备份覆盖新版，已拒绝还原。请使用 Steam 验证游戏文件完整性。');
+      process.exitCode = 1;
       return;
     }
     if (!fs.existsSync(backupPath)) {
@@ -74,6 +82,23 @@ function main() {
   }
   if (curSha === bsha) {
     console.log('当前已经是备份中的原版 app.asar，无需还原。');
+    return;
+  }
+  let currentIsPatched = false;
+  if (meta && meta.patchedSha256) {
+    currentIsPatched = curSha === meta.patchedSha256;
+  } else {
+    try {
+      const curHtml = asar.readFile(asarPath, 'dist/index.html');
+      currentIsPatched = locate.isPatchedHtml(curHtml ? curHtml.toString('utf8') : '');
+    } catch (_) {
+      currentIsPatched = false;
+    }
+  }
+  if (!currentIsPatched) {
+    console.error('当前 app.asar 不是本补丁安装后的版本（游戏可能已更新，或安装过其他修改）。');
+    console.error('为避免用旧备份覆盖新版，已拒绝还原。请使用 Steam 验证游戏文件完整性。');
+    process.exitCode = 1;
     return;
   }
   fs.copyFileSync(backupPath, asarPath);

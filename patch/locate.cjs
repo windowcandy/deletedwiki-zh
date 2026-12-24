@@ -9,7 +9,12 @@ const { execFileSync } = require('child_process');
 
 const GAME_FOLDER = 'Deleted Wiki Clean Up the Lost Files';
 const WIN_ORIG_SHA = '8a87c1158f175ca729946bb47de42d3fd93f86e59e3229ed5089a4e7a3c4db3f';
-const WIN_PATCHED_SHA = '7f27f17772090f9e0129f5cae19cc2f9ca6237f6888ca3e7443301aed95488ab';
+const WIN_PATCHED_SHA = '32a7858d587bb2086802369c41a2a98d42a772ef5d4f8f8d81c49b56711c0fab';
+// Older Windows patch releases that can be restored with app.asar.orig.
+const WIN_LEGACY_PATCHED_SHAS = [
+  '7f27f17772090f9e0129f5cae19cc2f9ca6237f6888ca3e7443301aed95488ab',
+  '929903f9793fcda3bdd81f74258abd52923ba392470d75b40ef15775fcc714b8',
+];
 const ZH_TITLE = '被删的维基：清理失落的文件';
 const MONTHS_EN_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -287,7 +292,7 @@ function signMacApp(appPath) {
 }
 
 module.exports = {
-  GAME_FOLDER, WIN_ORIG_SHA, WIN_PATCHED_SHA, ZH_TITLE, MONTHS_EN_SHORT,
+  GAME_FOLDER, WIN_ORIG_SHA, WIN_PATCHED_SHA, WIN_LEGACY_PATCHED_SHAS, ZH_TITLE, MONTHS_EN_SHORT,
   sha256, exists, expandPath, findGame, resolveWin, resolveMac,
   findMainBundle, isPatchedHtml, appVersion, signMacApp,
 };

@@ -15,7 +15,7 @@ const ARGS = process.argv.slice(2);
 const POSITIONAL = ARGS.filter((a) => !a.startsWith('--'));
 const FORCE = ARGS.includes('--force');
 const DRY_RUN = ARGS.includes('--dry-run') || ARGS.includes('--check');
-const PATCH_ID = 'v1.0.24-zh.2';
+const PATCH_ID = 'v1.0.24-zh.4';
 
 function sha256(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -85,6 +85,9 @@ function translateBundle(code, opts = {}) {
   }
 
   const skipLiterals = new Set();
+  // Route prefixes are protocol values with fixed-length slicing in the game
+  // (item: -> slice(5), article: -> slice(8)). Never localize them.
+  const routePrefixes = new Set(['item:', 'article:', 'item:${}', 'article:${}']);
   if (!canMenu) for (const m of menuEn) skipLiterals.add(m);
   if (!canDate) for (const m of [...locate.MONTHS_EN_SHORT, ...MONTHS_FULL]) skipLiterals.add(m);
 
@@ -96,7 +99,7 @@ function translateBundle(code, opts = {}) {
     if (!node || typeof node.type !== 'string') return;
     if (node.type === 'Literal' && typeof node.value === 'string' && !isKeyPosition(node, parent)) {
       const s = node.value;
-      if (!skipLiterals.has(s) && !(!canDate && DATE_LITERAL_RE.test(s)) && Object.prototype.hasOwnProperty.call(dict, s)) {
+      if (!routePrefixes.has(s) && !skipLiterals.has(s) && !(!canDate && DATE_LITERAL_RE.test(s)) && Object.prototype.hasOwnProperty.call(dict, s)) {
         reps.push({ start: node.start, end: node.end, text: JSON.stringify(dict[s]), kind: 'lit', s });
         used.add(s);
       }
@@ -106,7 +109,7 @@ function translateBundle(code, opts = {}) {
         pattern += node.quasis[i].value.cooked;
         if (i < node.expressions.length) pattern += '${}';
       }
-      if (!(!canDate && DATE_LITERAL_RE.test(pattern)) && Object.prototype.hasOwnProperty.call(dict, pattern)) {
+      if (!routePrefixes.has(pattern) && !(!canDate && DATE_LITERAL_RE.test(pattern)) && Object.prototype.hasOwnProperty.call(dict, pattern)) {
         const parts = dict[pattern].split('${}');
         if (parts.length === node.quasis.length) {
           for (let i = 0; i < parts.length; i++) {
@@ -289,6 +292,13 @@ function main() {
   const curSha = sha256(asarPath);
   if (strict && curSha === locate.WIN_PATCHED_SHA) {
     console.log('检测到已经安装过本汉化补丁，无需重复安装。');
+    return;
+  }
+  if (strict && (locate.WIN_LEGACY_PATCHED_SHAS || []).includes(curSha)) {
+    console.log('检测到旧版本汉化补丁（v1.0.24-zh.2 或更早）。');
+    console.log('请先运行“还原原版.bat”，或在 Steam 中验证游戏文件完整性后，再重新安装本版。');
+    console.log('当前 SHA-256: ' + curSha);
+    process.exitCode = 3;
     return;
   }
   if (strict && curSha !== locate.WIN_ORIG_SHA) {
